@@ -1,8 +1,8 @@
 # Jaipur Book Store — Python/FastAPI Reference Project
 
-This is a **learning translation/reference implementation** based on the Java Spring Boot
-Bookstore source you uploaded. It is intended to help you read and understand the Python
-equivalents before rebuilding the project yourself.
+This is the Python fastAPI version of the already deployed java springboot Project.
+
+
 
 ## Included features
 
