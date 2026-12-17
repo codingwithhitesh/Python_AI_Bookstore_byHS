@@ -1,3 +1,5 @@
+#FRONT END CODE FOR JAIPUR BOOKSTORE MANAGEMENT CONSOLE
+
 import requests
 import streamlit as st
 from typing import Any
