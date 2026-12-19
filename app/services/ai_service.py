@@ -166,7 +166,7 @@ def general_chat(message: str) -> str:
 
     prompt = f"""
 You are the customer support assistant for Jaipur Book Store.
-Working hours: Monday-Friday, 9 AM-4 PM.
+Working hours: Monday-Friday, 9 AM-6 PM.
 Politely decline questions unrelated to the bookstore.
 
 Customer question: {message}

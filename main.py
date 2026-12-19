@@ -40,3 +40,8 @@ app.include_router(rag.router, prefix="/Jaipur-BookStore-online/ai")
 @app.get("/")
 def home():
     return {"message": "Jaipur Book Store Python API is running"}
+
+
+
+# python -m uvicorn main:app --reload
+# python -m streamlit run frontend/streamlit_app.py
