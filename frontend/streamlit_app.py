@@ -1,8 +1,10 @@
-#FRONT END CODE FOR JAIPUR BOOKSTORE MANAGEMENT CONSOLE
+# FRONT END CODE FOR JAIPUR BOOKSTORE MANAGEMENT CONSOLE
+
+import os
+from typing import Any
 
 import requests
 import streamlit as st
-from typing import Any
 
 # ------------------------------------------------------------
 # PAGE CONFIGURATION
@@ -14,12 +16,42 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-import os
+API_PREFIX = "/Jaipur-BookStore-online/ai"
+LOCAL_BASE_URL = "http://127.0.0.1:8000"
 
-DEFAULT_API_URL = os.getenv(
-    "API_URL",
-    "http://127.0.0.1:8000/Jaipur-BookStore-online/ai"
+
+def normalize_api_url(raw_url: str) -> str:
+    """Normalize a FastAPI base URL so it always includes API_PREFIX once."""
+    cleaned = (raw_url or "").strip().rstrip("/")
+    if not cleaned:
+        cleaned = LOCAL_BASE_URL
+    if cleaned.endswith("/docs"):
+        cleaned = cleaned[: -len("/docs")].rstrip("/")
+    if API_PREFIX in cleaned:
+        base, _ = cleaned.split(API_PREFIX, 1)
+        return f"{base.rstrip('/')}{API_PREFIX}"
+    return f"{cleaned}{API_PREFIX}"
+
+
+def get_backend_root(api_url: str) -> str:
+    normalized = normalize_api_url(api_url)
+    return normalized.split(API_PREFIX, 1)[0].rstrip("/")
+
+
+def is_running_on_render() -> bool:
+    return any(
+        os.getenv(k)
+        for k in ("RENDER", "RENDER_SERVICE_ID", "RENDER_EXTERNAL_URL")
+    )
+
+
+raw_env_api_url = (
+    os.getenv("API_URL")
+    or os.getenv("BACKEND_API_URL")
+    or f"{LOCAL_BASE_URL}{API_PREFIX}"
 )
+DEFAULT_API_URL = normalize_api_url(raw_env_api_url)
+
 BOOK_CATEGORIES = ["Science", "Finance", "Arts", "Kids", "Novel"]
 GENDERS = ["MALE", "FEMALE", "NOT_SPECIFIED"]
 USER_STATUSES = ["STUDENT", "PROFESSIONAL", "HOMEMAKER"]
@@ -74,9 +106,17 @@ if "active_cart" not in st.session_state:
     st.session_state.active_cart = None
 
 
+def safe_index(options: list[str], value: Any, default: int = 0) -> int:
+    try:
+        return options.index(value)
+    except ValueError:
+        return default
+
+
 def api_call(method: str, endpoint: str, **kwargs: Any):
-    """Call the existing FastAPI backend and show useful error messages."""
-    url = f"{st.session_state.api_url.rstrip('/')}/{endpoint.lstrip('/')}"
+    """Call the FastAPI backend and show useful error messages."""
+    base_url = normalize_api_url(st.session_state.api_url)
+    url = f"{base_url}/{endpoint.lstrip('/')}"
     try:
         response = requests.request(method, url, timeout=90, **kwargs)
         if not response.ok:
@@ -90,9 +130,18 @@ def api_call(method: str, endpoint: str, **kwargs: Any):
             return {"success": True}
         return response.json()
     except requests.exceptions.ConnectionError:
-        st.error("Cannot connect to FastAPI. Start the backend in another terminal first.")
+        if "127.0.0.1" in url or "localhost" in url:
+            st.error(
+                f"Cannot connect to FastAPI at `{url}`. On Render, set the `API_URL` "
+                "environment variable to your deployed FastAPI service URL."
+            )
+        else:
+            st.error(
+                f"Cannot connect to FastAPI at `{url}`. Confirm the backend Render service "
+                "is live (free instances can take ~50s to wake from spin-down)."
+            )
     except requests.exceptions.Timeout:
-        st.error("The API request timed out. AI requests may take longer; please try again.")
+        st.error("The API request timed out. Backend cold starts or AI requests can take longer; try again.")
     except requests.exceptions.RequestException as exc:
         st.error(f"Request failed: {exc}")
     except ValueError:
@@ -122,6 +171,7 @@ def show_table(data, empty_message: str):
         return
     st.dataframe(data, use_container_width=True, hide_index=True)
 
+
 # ------------------------------------------------------------
 # SIDEBAR NAVIGATION
 # ------------------------------------------------------------
@@ -144,19 +194,23 @@ with st.sidebar:
     )
     st.markdown("---")
     st.caption("BACKEND CONNECTION")
-    st.session_state.api_url = st.text_input(
+    entered_url = st.text_input(
         "FastAPI base URL",
         value=st.session_state.api_url,
-        help="Keep the /Jaipur-BookStore-online/ai prefix in this URL.",
+        help="Backend root or full URL ending in /Jaipur-BookStore-online/ai.",
         label_visibility="collapsed",
     )
+    st.session_state.api_url = normalize_api_url(entered_url)
+
+    if is_running_on_render() and ("127.0.0.1" in st.session_state.api_url or "localhost" in st.session_state.api_url):
+        st.warning("Set `API_URL` in Render Environment to your FastAPI service URL.")
+
     if st.button("Check backend", use_container_width=True):
-        health = api_call("GET", "/") if False else None
-        # Root endpoint is outside the API prefix.
+        root_url = get_backend_root(st.session_state.api_url)
         try:
-            r = requests.get(st.session_state.api_url.split("/Jaipur-BookStore-online/ai")[0], timeout=5)
-            if r.ok:
-                st.success("FastAPI is reachable")
+            r = requests.get(f"{root_url}/", timeout=15)
+            if r.status_code < 500:
+                st.success(f"FastAPI is reachable ({r.status_code})")
             else:
                 st.warning(f"Backend responded with {r.status_code}")
         except requests.RequestException:
@@ -177,10 +231,14 @@ if selected_page == "Overview":
     inventory_value = sum(int(b.get("selling_price", 0)) * int(b.get("stock_quantity", 0)) for b in books) if isinstance(books, list) else None
 
     c1, c2, c3, c4 = st.columns(4)
-    with c1: metric_card("BOOK TITLES", book_count, "📚")
-    with c2: metric_card("REGISTERED CUSTOMERS", user_count, "👥")
-    with c3: metric_card("UNITS IN STOCK", stock_count, "▣")
-    with c4: metric_card("INVENTORY VALUE", f"₹{inventory_value:,}" if inventory_value is not None else "—", "₹")
+    with c1:
+        metric_card("BOOK TITLES", book_count, "📚")
+    with c2:
+        metric_card("REGISTERED CUSTOMERS", user_count, "👥")
+    with c3:
+        metric_card("UNITS IN STOCK", stock_count, "▣")
+    with c4:
+        metric_card("INVENTORY VALUE", f"₹{inventory_value:,}" if inventory_value is not None else "—", "₹")
 
     st.markdown('<div class="section-heading">Recently listed books</div>', unsafe_allow_html=True)
     st.markdown('<div class="section-hint">Your current inventory from the FastAPI service.</div>', unsafe_allow_html=True)
@@ -218,7 +276,13 @@ elif selected_page == "Books":
                 stock_quantity = st.number_input("Opening stock", min_value=0, step=1)
             submitted = st.form_submit_button("Add book to inventory", type="primary", use_container_width=True)
             if submitted:
-                payload = {"book_name": book_name.strip(), "writer_name": writer_name.strip(), "selling_price": int(selling_price), "stock_quantity": int(stock_quantity), "category": category}
+                payload = {
+                    "book_name": book_name.strip(),
+                    "writer_name": writer_name.strip(),
+                    "selling_price": int(selling_price),
+                    "stock_quantity": int(stock_quantity),
+                    "category": category,
+                }
                 if len(payload["book_name"]) < 3 or len(payload["writer_name"]) < 3:
                     st.warning("Book title and writer name must contain at least 3 characters.")
                 else:
@@ -238,12 +302,22 @@ elif selected_page == "Books":
                 with a:
                     edit_name = st.text_input("Book title", value=chosen["book_name"])
                     edit_writer = st.text_input("Author / writer", value=chosen["writer_name"])
-                    edit_category = st.selectbox("Category", BOOK_CATEGORIES, index=BOOK_CATEGORIES.index(chosen["category"]))
+                    edit_category = st.selectbox(
+                        "Category",
+                        BOOK_CATEGORIES,
+                        index=safe_index(BOOK_CATEGORIES, chosen.get("category")),
+                    )
                 with b:
                     edit_price = st.number_input("Selling price (₹)", min_value=0, step=1, value=int(chosen["selling_price"]))
                     edit_stock = st.number_input("Stock quantity", min_value=0, step=1, value=int(chosen["stock_quantity"]))
                 if st.form_submit_button("Save changes", type="primary", use_container_width=True):
-                    payload = {"book_name": edit_name.strip(), "writer_name": edit_writer.strip(), "selling_price": int(edit_price), "stock_quantity": int(edit_stock), "category": edit_category}
+                    payload = {
+                        "book_name": edit_name.strip(),
+                        "writer_name": edit_writer.strip(),
+                        "selling_price": int(edit_price),
+                        "stock_quantity": int(edit_stock),
+                        "category": edit_category,
+                    }
                     result = api_call("PUT", f"/books/{chosen['book_id']}", json=payload)
                     if result:
                         st.success("Book updated successfully.")
@@ -281,13 +355,19 @@ elif selected_page == "Customers":
         with st.form("create_user_form", clear_on_submit=True):
             user_name = st.text_input("Customer name")
             a, b = st.columns(2)
-            with a: gender = st.selectbox("Gender", GENDERS, index=2)
-            with b: user_status = st.selectbox("Customer type", USER_STATUSES)
+            with a:
+                gender = st.selectbox("Gender", GENDERS, index=2)
+            with b:
+                user_status = st.selectbox("Customer type", USER_STATUSES)
             if st.form_submit_button("Create customer", type="primary", use_container_width=True):
                 if len(user_name.strip()) < 3:
                     st.warning("Customer name must contain at least 3 characters.")
                 else:
-                    result = api_call("POST", "/users/", json={"user_name": user_name.strip(), "gender": gender, "user_status": user_status})
+                    result = api_call(
+                        "POST",
+                        "/users/",
+                        json={"user_name": user_name.strip(), "gender": gender, "user_status": user_status},
+                    )
                     if result:
                         st.success("Customer created successfully.")
                         st.json(result)
@@ -300,10 +380,16 @@ elif selected_page == "Customers":
             with st.form("edit_user_form"):
                 name = st.text_input("Customer name", value=u["user_name"])
                 a, b = st.columns(2)
-                with a: gender = st.selectbox("Gender", GENDERS, index=GENDERS.index(u["gender"]))
-                with b: status = st.selectbox("Customer type", USER_STATUSES, index=USER_STATUSES.index(u["user_status"]))
+                with a:
+                    gender = st.selectbox("Gender", GENDERS, index=safe_index(GENDERS, u.get("gender"), default=2))
+                with b:
+                    status = st.selectbox("Customer type", USER_STATUSES, index=safe_index(USER_STATUSES, u.get("user_status")))
                 if st.form_submit_button("Save customer", type="primary", use_container_width=True):
-                    result = api_call("PUT", f"/users/{u['user_id']}", json={"user_name": name.strip(), "gender": gender, "user_status": status})
+                    result = api_call(
+                        "PUT",
+                        f"/users/{u['user_id']}",
+                        json={"user_name": name.strip(), "gender": gender, "user_status": status},
+                    )
                     if result:
                         st.success("Customer updated.")
                         st.json(result)
@@ -347,7 +433,11 @@ elif selected_page == "Cart & Orders":
                     if int(quantity) > int(book["stock_quantity"]):
                         st.warning("Requested quantity is greater than the available stock.")
                     else:
-                        result = api_call("POST", "/store/cart/items", json={"user_id": user["user_id"], "book_id": book["book_id"], "quantity": int(quantity)})
+                        result = api_call(
+                            "POST",
+                            "/store/cart/items",
+                            json={"user_id": user["user_id"], "book_id": book["book_id"], "quantity": int(quantity)},
+                        )
                         if result:
                             st.session_state.active_cart = result
                             st.success("Book added to cart.")
@@ -416,7 +506,7 @@ elif selected_page == "AI Assistant":
 elif selected_page == "RAG Documents":
     page_header("KNOWLEDGE BASE", "RAG document assistant", "Ask questions grounded in PDF documents stored in your backend docs folder.")
     st.markdown(
-        '<div class="info-panel"><b>How this works</b><br><span class="small-note">Place your PDF files in the project docs/ folder. The backend reads those PDFs, creates embeddings using your configured Ollama model, and stores vectors in Chroma.</span></div>',
+        '<div class="info-panel"><b>How this works</b><br><span class="small-note">Place your PDF files in the project docs/ folder. The backend reads those PDFs, creates embeddings using your configured LLM/embedding provider, and stores vectors in Chroma.</span></div>',
         unsafe_allow_html=True,
     )
     st.markdown(" ")
@@ -444,4 +534,4 @@ elif selected_page == "RAG Documents":
                     st.markdown(result["answer"])
 
 st.markdown("---")
-st.caption("Jaipur Bookstore · Streamlit frontend connected to your existing FastAPI backend")
+st.caption("Jaipur Bookstore · Streamlit frontend connected to your FastAPI backend")
