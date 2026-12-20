@@ -14,7 +14,12 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-DEFAULT_API_URL = "http://127.0.0.1:8000/Jaipur-BookStore-online/ai"
+import os
+
+DEFAULT_API_URL = os.getenv(
+    "API_URL",
+    "http://127.0.0.1:8000/Jaipur-BookStore-online/ai"
+)
 BOOK_CATEGORIES = ["Science", "Finance", "Arts", "Kids", "Novel"]
 GENDERS = ["MALE", "FEMALE", "NOT_SPECIFIED"]
 USER_STATUSES = ["STUDENT", "PROFESSIONAL", "HOMEMAKER"]
